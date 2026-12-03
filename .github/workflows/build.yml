@@ -11,38 +11,79 @@ on:
       - ".gitignore"
   workflow_dispatch:
 
-env:
-  CARGO_TERM_COLOR: always
-
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  # Looks for a successful PR check run from this repo that built exactly this
+  # tree. Found → release reuses its artifacts; not found → build below.
+  find-build:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      run-id: ${{ steps.lookup.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - id: lookup
+        name: Find a reusable PR build
+        if: github.event_name == 'push'   # workflow_dispatch always builds
+        continue-on-error: true           # any API trouble → fall back to building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.tree.outputs.tree }}
+          NEEDED: build-linux             # space-separated artifact prefixes the release needs
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          first="${NEEDED%% *}"
+          # Same-repo runs only: a fork PR's run lives in this repo but runs the
+          # fork's workflow file, so it could upload any artifact name.
+          runs=$(gh api "$repo/actions/artifacts?name=$first-$TREE&per_page=100" --jq \
+            '[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id] | unique | reverse | .[]')
+          for id in $runs; do
+            ok=$(gh api "$repo/actions/runs/$id" --jq \
+              '.event == "pull_request" and .conclusion == "success" and (.path | startswith(".github/workflows/pr-check.yml")) and .head_repository.full_name == .repository.full_name')
+            [ "$ok" = true ] || continue
+            have=$(gh api "$repo/actions/runs/$id/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired == false) | .name]')
+            complete=true
+            for n in $NEEDED; do
+              jq -e --arg n "$n-$TREE" 'any(.[]; . == $n)' <<<"$have" >/dev/null || complete=false
+            done
+            if [ "$complete" = true ]; then
+              echo "::notice::Reusing build from run $id ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id), tree $TREE"
+              echo "run-id=$id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::notice::No reusable PR build for tree $TREE; building"
+
+  build:
+    needs: find-build
+    if: needs.find-build.outputs.run-id == ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-build.yml
+    with:
+      save-cache: true
+
+  release:
+    needs: [find-build, build]
+    if: >-
+      ${{ !cancelled() && needs.find-build.result == 'success' &&
+          (needs.build.result == 'success' ||
+           (needs.build.result == 'skipped' && needs.find-build.outputs.run-id != '')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      # No system -dev packages needed: Wayland/X11/GPU libraries are loaded at
-      # runtime (dlopen) and Lua is vendored, compiled with the runner's cc.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: pr-check
-
-      - name: Format check
-        run: cargo fmt -- --check
-
-      - name: Clippy
-        run: cargo clippy --release --locked --all-targets -- -D warnings
-
-      - name: Test
-        run: cargo test --release --locked
 
       - name: Read version
         id: version
@@ -50,44 +91,26 @@ jobs:
           version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Build release binary
-        run: cargo build --release --locked
+      - name: Download the PR build
+        if: needs.find-build.outputs.run-id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: build-linux-${{ needs.find-build.outputs.tree }}
+          path: dist
+          run-id: ${{ needs.find-build.outputs.run-id }}
+          github-token: ${{ github.token }}
 
-      - name: Build plain archive
-        run: |
-          set -euo pipefail
-          name="hypr-rules-${{ steps.version.outputs.version }}-x86_64"
-          mkdir "$name"
-          cp target/release/hypr-rules "$name/"
-          cp packaging/hypr-rules.desktop packaging/hypr-rules.svg packaging/INSTALL.txt "$name/"
-          cp packaging/install.sh packaging/uninstall.sh "$name/"
-          chmod +x "$name/hypr-rules" "$name/install.sh" "$name/uninstall.sh"
-          tar -czf "$name.tar.gz" "$name"
-          echo "ARCHIVE=$name.tar.gz" >> "$GITHUB_ENV"
+      - name: Download this run's build
+        if: needs.find-build.outputs.run-id == ''
+        uses: actions/download-artifact@v8
+        with:
+          name: build-linux-${{ needs.find-build.outputs.tree }}
+          path: dist
 
-      - name: Build AppImage
+      - name: Check the archive and AppImage are there
         run: |
-          set -euo pipefail
-          appdir=AppDir
-          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/metainfo" "$appdir/usr/share/applications"
-          cp target/release/hypr-rules "$appdir/usr/bin/"
-          # appimagetool wants a PNG named after the .desktop Icon= key, plus .DirIcon
-          cp packaging/hypr-rules.png "$appdir/"
-          cp packaging/hypr-rules.png "$appdir/.DirIcon"
-          # AppStream validation needs desktop file, metainfo file and component id to share
-          # one reverse-DNS name (appimagetool fails the build on validator warnings)
-          id=io.github.krakerz.HyprWindowsRules
-          cp packaging/hypr-rules.desktop "$appdir/$id.desktop"
-          cp packaging/hypr-rules.desktop "$appdir/usr/share/applications/$id.desktop"
-          cp "packaging/$id.appdata.xml" "$appdir/usr/share/metainfo/"
-          ln -s usr/bin/hypr-rules "$appdir/AppRun"
-          curl -fsSL -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool
-          out="hypr-rules-${{ steps.version.outputs.version }}-x86_64.AppImage"
-          # The runner has no FUSE; run appimagetool from its extracted contents
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool "$appdir" "$out"
-          echo "APPIMAGE=$out" >> "$GITHUB_ENV"
+          test -f "dist/hypr-rules-${{ steps.version.outputs.version }}-x86_64.tar.gz"
+          test -f "dist/hypr-rules-${{ steps.version.outputs.version }}-x86_64.AppImage"
 
       - name: Extract changelog section
         run: |
@@ -115,5 +138,19 @@ jobs:
           name: ${{ steps.version.outputs.version }}
           body_path: release-notes.md
           files: |
-            ${{ env.ARCHIVE }}
-            ${{ env.APPIMAGE }}
+            dist/hypr-rules-${{ steps.version.outputs.version }}-x86_64.tar.gz
+            dist/hypr-rules-${{ steps.version.outputs.version }}-x86_64.AppImage
+
+  # PRs only restore main's cache. When main reused a PR build it compiled
+  # nothing, so refresh the cache here, but only if its key is missing
+  # (Cargo.lock / toolchain changed). Not needed by release.
+  warm-cache:
+    needs: find-build
+    if: needs.find-build.outputs.run-id != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-build.yml
+    with:
+      save-cache: true
+      upload: false
+      skip-if-cached: true
