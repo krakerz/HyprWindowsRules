@@ -27,6 +27,7 @@ The supported fields for the `match` table are:
 | --- | --- | --- |
 | class | Windows with `class` matching `RegEx` | [RegEx] |
 | content | Windows with specified content type (none, photo, video, game) | string |
+| csd | Windows that draw their own decorations (client-side decorations) | bool |
 | focus | Currently focused window | bool |
 | fullscreen | Fullscreen (covering or non-covering) windows | bool |
 | fullscreen_state_client | Windows with matching `fullscreenstate`. `0` - none, `1` - maximize, `2` - fullscreen, `3` - maximize and fullscreen | int |
@@ -143,6 +144,7 @@ Dynamic effects are re-evaluated every time a property changes.
 | confine_pointer | Locks the mouse cursor to the window. Mostly useful for keeping your mouse cursor locked to one monitor during gaming | bool | |
 | dim_around | Dims everything around the window. Meant for floating windows | bool | |
 | decorate | Whether to draw window decorations. (default: `true`) | bool | |
+| decorations | Space-separated list of [custom decorations](../../advanced-configuration/custom-decorations) to add to the window (e.g., `"titlebar"`) | string | |
 | focus_on_activate | Whether Hyprland should focus an app that requests to be focused | bool | |
 | idle_inhibit | Sets an idle inhibit rule. Modes: `"none"`, `"always"`, `"focus"`, `"fullscreen"` | string | |
 | immediate | Forces the window to allow tearing | bool | |
@@ -169,7 +171,7 @@ Dynamic effects are re-evaluated every time a property changes.
 | force_rgbx | Disables the window's own transparency *(not Hyprland's given transparency, in contrast to the opaque rule)* | bool | |
 | persistent_size | For floating windows, internally store their size. When a new floating window opens with the same class and title, restore the saved size | bool | |
 | render_unfocused | Forces the window to think it's being rendered when it's not visible | bool | |
-| rounding | Forces X pixels of rounding, ignoring the default | int | |
+| rounding | Forces X pixels of rounding, ignoring the default | int / `{ top_left?, top_right?, bottom_left?, bottom_right?}` | |
 | rounding_power | Overrides the rounding power for the window | float | |
 | scroll_mouse | Forces the window to override `input.scroll_factor` | float | |
 | scroll_touchpad | Forces the window to override `input.touchpad.scroll_factor` | float | |
@@ -181,3 +183,163 @@ Dynamic effects are re-evaluated every time a property changes.
 
 All dynamic effects can be set with [`set_prop()`](../../dispatchers#set_prop).
 
+### `group` window rule options
+
+The `group` effect takes a string with space-separated options:
+
+- `"barred"` - Do not automatically group into the focused unlocked group.
+- `"deny"` - Do not allow the window to be toggled as or added to a group.
+- `"invade"` - Force open window in the locked group.
+- `"lock"` [`"always"`] - Lock the group. Combine with `"set"` or `"new"`.
+- `"new"` - Shorthand for `"barred set"`.
+- `"override"` [other options] - Override other `group` rules.
+- `"set"` [`"always"`] - Open window as a group.
+- `"unset"` - Clear all `group` rules.
+
+> [!NOTE]
+> `group` with no options is a shorthand for `group = "set"`.
+>
+> By default, `set` and `lock` only affect new windows once.
+> The `always` qualifier makes them always effective.
+
+### `border_color` window rule
+
+The `border_color` rule accepts a single color or a gradient:
+
+```lua
+-- Single color
+border_color = "rgb(FF0000)"
+-- Gradient
+border_color = { colors = { "rgba(33ccffee)", "rgba(00ff99ee)" }, angle = 45 }
+```
+
+The `border_color` rule can also be used in conjunction with the `focus` prop in order to independently set the active or inactive border color of a window.
+For example:
+
+```lua
+-- Set Firefox's inactive border color to a gradient from magenta to cyan
+hl.window_rule(
+    match = { class = "firefox", focus = false },
+    border_color = { colors = { "rgba(ffff00ee)", "rgba(00ffffee)" }, angle = 33 }
+)
+```
+
+> [!TIP]
+> Combine two rules, one with `focus = true` and another with `focus = false`, to set the active and inactive border colors of specific windows
+> (similarly to how `general.col.active_border` and `general.col.inactive_border` affect windows normally).
+
+### Tags
+
+Window tags can be static or dynamic.
+Dynamic tags have a suffix of `*`.
+Check window tags with `hyprctl clients`.
+
+To add a static tag, use `hl.dsp.window.tag` dispatcher.
+To add a dynamic tag, use `tag` window rule.
+
+The `tag` rule can only manipulate dynamic tags, and the `hl.dsp.window.tag` only works with static tags (dynamic tags are cleared when the dispatcher is called).
+
+{{% details title="Examples" closed="true" %}}
+
+```bash
+hyprctl dispatch 'hl.dsp.window.tag({ tag = "+code" })' # Add tag to current window.
+hyprctl dispatch 'hl.dsp.window.tag({ tag = "-code" })' # Remove tag from current window.
+hyprctl dispatch 'hl.dsp.window.tag({ tag = "code" })'  # Toggle the tag of current window.
+
+# Or target windows
+hyprctl dispatch 'hl.dsp.window.tag({ tag = "+music", window = "class:Celluloid" })'
+```
+
+```lua
+-- Move kitty to 100 100 and add an anim style (named rule)
+hl.window_rule({
+  name      = "move-kitty",
+  match     = { class = "kitty" },
+  move      = {100, 100},
+  animation = "popin",
+})
+
+-- Disable blur for firefox
+hl.window_rule({ match = { class = "firefox" }, no_blur = true })
+
+-- Move kitty to the center of the cursor
+hl.window_rule({
+  match = { class = "kitty" },
+  move  = {"cursor_x-(window_w*0.5)", "cursor_y-(window_h*0.5)"},
+})
+
+-- Set border color to red if window is fullscreen
+hl.window_rule({
+  match        = { fullscreen = true },
+  border_color = "rgb(FF0000) rgb(880808)",
+})
+
+-- Set border color to yellow when title contains Hyprland
+hl.window_rule({
+  match        = { title = ".*Hyprland.*" },
+  border_color = "rgb(FFFF00)",
+})
+
+-- Set opacity to 1.0 active, 0.5 inactive and 0.8 fullscreen for kitty
+hl.window_rule({
+  match   = { class = "kitty" },
+  opacity = "1.0 override 0.5 override 0.8 override",
+})
+
+-- Set rounding to 10 for kitty
+hl.window_rule({ match = { class = "kitty" }, rounding = 10 })
+
+-- Fix pinentry losing focus
+hl.window_rule({
+  match        = { class = "(pinentry-)(.*)" },
+  stay_focused = true,
+})
+
+hl.window_rule({ match = { class = "footclient" }, tag = "+term" })   -- Add dynamic tag `term*`
+hl.window_rule({ match = { class = "footclient" }, tag = "term" })    -- Toggle dynamic tag `term*`
+hl.window_rule({ match = { tag = "cpp" },          tag = "+code" })   -- Add `code*` to windows tagged `cpp`
+hl.window_rule({ match = { tag = "code" },         opacity = "0.8" }) -- Set opacity for tag `code` or `code*`
+hl.window_rule({ match = { tag = "cpp" },          opacity = "0.7" }) -- `cpp`-tagged windows match both; last wins
+hl.window_rule({ match = { tag = "term*" },        opacity = "0.6" }) -- Match `term*` only, not bare `term`
+hl.window_rule({ match = { tag = "term" },         tag = "-code" })   -- Remove dynamic tag `code*` from `term`/`term*`
+
+-- Or with a keybind
+hl.bind("SUPER + CTRL + 2", hl.dsp.window.tag({ tag = "alpha_0.2" }))
+hl.bind("SUPER + CTRL + 4", hl.dsp.window.tag({ tag = "alpha_0.4" }))
+hl.window_rule({ match = { tag = "alpha_0.2" }, opacity = "0.2 override" })
+hl.window_rule({ match = { tag = "alpha_0.4" }, opacity = "0.4 override" })
+```
+
+{{% /details %}}
+
+### Notes
+
+Effects marked as _dynamic_ are re-evaluated whenever the matching property of the window changes.
+For instance, if a rule changes the `border_color` when a window is floating, the color reverts to default when it's tiled again.
+
+Effects are processed top to bottom, and the _last_ match takes precedence.
+
+Here, all non-fullscreen kitty windows have `opacity 0.8`, except when floating --- those get `0.5`.
+All other floating windows get `0.5`.
+
+```lua
+hl.window_rule({ match = { float = true },    opacity = "0.5 override 0.5 override" })
+hl.window_rule({ match = { class = "kitty" }, opacity = "0.8 override 0.8 override" })
+```
+
+### Dynamically enabling / disabling / changing rules
+
+Only named rules can be dynamically changed, enabled, or disabled.
+`hl.window_rule()` returns a handle object:
+
+```lua
+local myRule = hl.window_rule({
+  name        = "my-rule",
+  match       = { class = "kitty" },
+  border_size = 5,
+})
+
+myRule:set_enabled(false)  -- disable
+myRule:set_enabled(true)   -- re-enable
+myRule:is_enabled()        -- query status
+```

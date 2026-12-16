@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-16
+
+### Added
+- Hyprland 0.57 rule options: the `decorations` effect and per-corner `rounding` values.
+
+### Fixed
+- `rounding` is offered as a number again when the property list is loaded from the Hyprland wiki.
+
 ## [0.7.1] — 2026-11-28
 
 ### Fixed

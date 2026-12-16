@@ -86,7 +86,7 @@ pub const PATTERN_KEYS: [&str; 8] = [
     "xdg_tag",
     "namespace",
 ];
-const MATCH_KEYS: [&str; 16] = [
+const MATCH_KEYS: [&str; 19] = [
     "class",
     "title",
     "initial_class",
@@ -96,8 +96,11 @@ const MATCH_KEYS: [&str; 16] = [
     "xdg_tag",
     "namespace",
     "xwayland",
+    "csd",
     "float",
     "fullscreen",
+    "fullscreen_state_client",
+    "fullscreen_state_internal",
     "pin",
     "focus",
     "group",
@@ -188,7 +191,7 @@ const fn multi_prop(
 }
 
 /// Window-rule effects (Hyprland 0.56 rule enum).
-pub const WINDOW_PROPS: [PropInfo; 57] = [
+pub const WINDOW_PROPS: [PropInfo; 58] = [
     prop("float", Kind::Bool, "Open the window floating", &[]),
     prop("tile", Kind::Bool, "Force the window to tile", &[]),
     prop(
@@ -243,7 +246,12 @@ pub const WINDOW_PROPS: [PropInfo; 57] = [
         &[],
     ),
     prop("border_size", Kind::Int, "Border width in pixels", &[]),
-    prop("rounding", Kind::Int, "Corner radius in pixels", &[]),
+    prop(
+        "rounding",
+        Kind::Int,
+        "Corner radius in pixels, or a per-corner table { top_left, top_right, bottom_left, bottom_right }",
+        &[],
+    ),
     prop("no_shadow", Kind::Bool, "Disable the window shadow", &[]),
     prop("no_blur", Kind::Bool, "Disable blur behind the window", &[]),
     prop(
@@ -334,6 +342,12 @@ pub const WINDOW_PROPS: [PropInfo; 57] = [
         "decorate",
         Kind::Bool,
         "Draw decorations (border, shadow, titlebar)",
+        &[],
+    ),
+    prop(
+        "decorations",
+        Kind::Str,
+        "Space-separated custom decorations to add (e.g. titlebar)",
         &[],
     ),
     prop(
