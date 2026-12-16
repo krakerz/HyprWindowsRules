@@ -847,6 +847,33 @@ mod tests {
     }
 
     #[test]
+    fn per_corner_rounding_table_round_trips() {
+        let dir = std::env::temp_dir().join(format!("hypr-rules-corner-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rules.lua");
+        let src = "hl.window_rule({ match = { class = \"foo\" }, rounding = { top_left = 10, bottom_right = 0 } })";
+        fs::write(&path, src).unwrap();
+        let res = evaluate_rules(&path, None).unwrap();
+        assert!(res.error.is_none(), "{:?}", res.error);
+        assert_eq!(
+            res.rules[0].effect("rounding"),
+            Some(&Value::Map(vec![
+                // Lua tables come back with their keys sorted
+                ("bottom_right".into(), Value::Int(0)),
+                ("top_left".into(), Value::Int(10)),
+            ]))
+        );
+        let out = lua_call(&res.rules[0]);
+        assert!(out.contains("top_left = 10,"), "{out}");
+        assert!(out.contains("bottom_right = 0,"), "{out}");
+        fs::write(&path, &out).unwrap();
+        let back = evaluate_rules(&path, None).unwrap().rules;
+        assert_eq!(back, res.rules);
+        assert_eq!(lua_call(&back[0]), out);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn keeps_only_the_newest_backups() {
         let dir = std::env::temp_dir().join(format!("hypr-rules-prune-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

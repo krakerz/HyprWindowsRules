@@ -1120,6 +1120,20 @@ mod tests {
     }
 
     #[test]
+    fn untouched_per_corner_rounding_survives_the_editor() {
+        let table = Value::Map(vec![
+            ("top_left".into(), Value::Int(10)),
+            ("bottom_right".into(), Value::Int(0)),
+        ]);
+        let rule = Rule {
+            effects: vec![("rounding".into(), table.clone())],
+            ..Default::default()
+        };
+        let ed = Editor::from_rule(&rule);
+        assert_eq!(ed.effects(), vec![("rounding".to_string(), table)]);
+    }
+
+    #[test]
     fn workspace_rule_keeps_selector_and_props() {
         let rule = Rule {
             kind: RuleKind::Workspace,

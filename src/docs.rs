@@ -121,7 +121,12 @@ fn is_separator(cells: &[String]) -> bool {
 }
 
 fn kind_of(type_cell: &str) -> Kind {
-    match type_cell.trim().to_ascii_lowercase().as_str() {
+    let lower = type_cell.trim().to_ascii_lowercase();
+    // "int / { top_left?, … }": a number, or a per-corner table; the number is the base kind
+    let base = lower
+        .strip_prefix("int /")
+        .map_or(lower.as_str(), |_| "int");
+    match base {
         "bool" => Kind::Bool,
         "int" => Kind::Int,
         "float" => Kind::Float,
@@ -510,6 +515,19 @@ mod tests {
         assert!(find(&props, "float").choices.is_empty());
         assert_eq!(find(&props, "border_size").kind, Kind::Int);
         assert_eq!(find(&props, "rounding_power").kind, Kind::Float);
+        assert_eq!(find(&props, "rounding").kind, Kind::Int);
+        let decorations = find(&props, "decorations");
+        assert_eq!(decorations.kind, Kind::Str);
+        assert!(decorations.multi);
+        // match props and prose from the sections after the table are not effects
+        for junk in [
+            "csd",
+            "fullscreen_state_client",
+            "fullscreen_state_internal",
+        ] {
+            assert!(props.iter().all(|p| p.key != junk), "{junk}");
+        }
+        assert!(props.iter().all(|p| NAME.is_match(&p.key)));
         // free-text strings don't get choices from their examples
         assert!(find(&props, "animation").choices.is_empty());
         assert!(find(&props, "opacity").choices.is_empty());
